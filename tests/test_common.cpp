@@ -11,6 +11,7 @@
 #include "../common/chat.h"
 #include "../common/engine.h"
 #include "../common/platform.h"
+#include "../common/tokenizer.h"
 #include "../cpu/cpu_model.h"
 
 namespace {
@@ -180,11 +181,32 @@ int main(int argc, char** argv) {
       }
       return path;
     };
-    check(!throws([&] { tf::Tokenizer t(variant("{\"type\": \"NFC\"}", "nfc")); }), "NFC normalizer loads (with a warning)");
+    check(!throws([&] { tf::Tokenizer t(variant("{\"type\": \"NFC\"}", "nfc")); }), "NFC normalizer loads");
+    const tf::Tokenizer plain(dir + "/tokenizer.json"), nfc(dir + "/tokenizer_nfc.json");
+    check(!plain.nfc() && nfc.nfc(), "NFC normalizer is detected");
+    check(plain.encode("e\xcc\x81") != plain.encode("\xc3\xa9"), "without a normalizer, e + U+0301 and \xc3\xa9 differ");
+    check(nfc.encode("e\xcc\x81") == nfc.encode("\xc3\xa9"), "NFC normalizer: e + U+0301 tokenizes like \xc3\xa9");
+    check(nfc.encode("<|im_start|>x") == plain.encode("<|im_start|>x"), "special tokens are still matched as typed");
     check(!throws([&] { tf::Tokenizer t(variant("{\"type\": \"Sequence\", \"normalizers\": []}", "seq")); }),
           "empty normalizer sequence loads");
     check(throws([&] { tf::Tokenizer t(variant("{\"type\": \"Lowercase\"}", "lower")); }),
           "unsupported normalizer is an error, not silently ignored");
+  }
+
+  std::printf("[NFC normalization]\n");
+  {
+    const auto nfc = tf::nfc_normalize;
+    check(nfc("plain ASCII, unchanged") == "plain ASCII, unchanged", "ASCII is unchanged");
+    check(nfc("cafe\xcc\x81") == "caf\xc3\xa9", "e + U+0301 composes to U+00E9");
+    check(nfc("\xe2\x84\xab") == "\xc3\x85", "singleton: U+212B ANGSTROM SIGN becomes U+00C5");
+    check(nfc("\xe0\xa5\x98") == "\xe0\xa4\x95\xe0\xa4\xbc", "composition exclusion: U+0958 stays decomposed");
+    // U+0302 (class 230) sorts after U+0323 (class 220), then a + U+0323 -> U+1EA1, + U+0302 -> U+1EAD.
+    check(nfc("a\xcc\x82\xcc\xa3") == "\xe1\xba\xad" && nfc("a\xcc\xa3\xcc\x82") == "\xe1\xba\xad",
+          "combining marks are put in canonical order before composing");
+    check(nfc("\xe1\x84\x80\xe1\x85\xa1\xe1\x86\xa8") == "\xea\xb0\x81", "Hangul jamo L + V + T compose to U+AC01");
+    check(nfc("\xf0\x9d\x85\x9e") == "\xf0\x9d\x85\x97\xf0\x9d\x85\xa5",
+          "supplementary plane: U+1D15E decomposes (4-byte UTF-8 out)");
+    check(nfc("e\xff\xcc\x81") == "e\xff\xcc\x81", "an invalid byte is kept and blocks composition across it");
   }
 
   std::printf("[command line, split like the Windows C runtime does]\n");

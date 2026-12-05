@@ -11,6 +11,9 @@
 
 namespace tf {
 
+// Unicode NFC normalization of UTF-8 text. Bytes that aren't valid UTF-8 are kept as they are.
+std::string nfc_normalize(const std::string& text);
+
 class Tokenizer {
  public:
   explicit Tokenizer(const std::string& tokenizer_json_path);
@@ -30,6 +33,7 @@ class Tokenizer {
   enum class Pattern { GPT2, Qwen2 };
   Pattern pattern() const { return pattern_; }
   bool individual_digits() const { return individual_digits_; }
+  bool nfc() const { return nfc_; }  // the tokenizer.json has an NFC normalizer
 
   // Exposed for tests: the pre-tokenizer pieces (raw byte strings) of a text without special tokens.
   std::vector<std::string> pretokenize(const std::string& text) const;
@@ -47,6 +51,7 @@ class Tokenizer {
   Pattern pattern_ = Pattern::GPT2;
   bool individual_digits_ = false;
   bool add_prefix_space_ = false;
+  bool nfc_ = false;
   mutable std::unordered_map<std::string, std::vector<int>> cache_;
 };
 
