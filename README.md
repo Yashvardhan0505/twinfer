@@ -188,6 +188,13 @@ docs/BENCHMARKS.md  raw benchmark output behind the README's numbers
   tested on a tiny random model so far. Not supported yet: SentencePiece-style tokenizers (Llama 2,
   Mistral, TinyLlama), RoPE scaling (so no Llama 3.x) and sliding-window attention.
 
+## Roadmap
+
+1. **Quick wins:** WebGPU split-KV attention, Qwen2.5 checked against Hugging Face on a real checkpoint
+2. **More models:** RoPE scaling (Llama 3.2), SentencePiece tokenizers (TinyLlama, Mistral), sliding-window attention
+3. **Performance:** fewer kernels per decode step, faster int8 and new int4 weights, a `cp.async` GEMM, FA-2 attention
+4. **Browser:** batched prefill and int8 in WebGPU, model picker, cache downloaded weights in IndexedDB
+
 ## Credits
 
 SmolLM2 by Hugging Face. FlashAttention (Dao et al.) and Flash-Decoding for the attention algorithms.
