@@ -186,8 +186,7 @@ docs/BENCHMARKS.md  raw benchmark output behind the README's numbers
 - Models: Llama-architecture checkpoints with a byte-level BPE tokenizer. SmolLM2 matches Hugging Face
   (see [Numbers](#numbers)); Qwen2/Qwen2.5-style models (q/k/v bias, untied head, the Qwen2 pre-tokenizer) are only
   tested on a tiny random model so far. Not supported yet: SentencePiece-style tokenizers (Llama 2,
-  Mistral, TinyLlama), RoPE scaling (so no Llama 3.x) and sliding-window attention. The C++ tokenizer
-  doesn't apply Qwen2.5's NFC normalization yet (it prints a warning; the browser one does).
+  Mistral, TinyLlama), RoPE scaling (so no Llama 3.x) and sliding-window attention.
 
 ## Credits
 

@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <stdexcept>
 
 #include "json.h"
 #include "model_files.h"
+#include "unicode_nfc.h"
 #include "unicode_tables.h"
 
 namespace tf {
@@ -177,14 +179,153 @@ void append_utf8(std::string& s, uint32_t cp) {
   } else if (cp < 0x800) {
     s.push_back(static_cast<char>(0xC0 | (cp >> 6)));
     s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
-  } else {
+  } else if (cp < 0x10000) {
     s.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+    s.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+    s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+  } else {
+    s.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+    s.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
     s.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
     s.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
   }
 }
 
+// NFC normalization (Unicode Standard Annex #15), with tables from unicode_nfc.h.
+// Hangul syllables decompose and compose by arithmetic, so they aren't in the tables.
+
+constexpr uint32_t kSBase = 0xAC00, kLBase = 0x1100, kVBase = 0x1161, kTBase = 0x11A7;
+constexpr uint32_t kLCount = 19, kVCount = 21, kTCount = 28, kNCount = kVCount * kTCount, kSCount = kLCount * kNCount;
+
+uint32_t combining_class(uint32_t cp) {
+  if (cp < 0x300) return 0;  // nothing below U+0300 has a combining class
+  int lo = 0, hi = kNumNfcCcc - 1;
+  while (lo <= hi) {
+    const int mid = (lo + hi) / 2;
+    if (cp < kNfcCcc[mid][0]) hi = mid - 1;
+    else if (cp > kNfcCcc[mid][0]) lo = mid + 1;
+    else return kNfcCcc[mid][1];
+  }
+  return 0;
+}
+
+void decompose_into(uint32_t cp, std::vector<uint32_t>& out) {
+  if (cp >= kSBase && cp < kSBase + kSCount) {
+    const uint32_t s = cp - kSBase;
+    out.push_back(kLBase + s / kNCount);
+    out.push_back(kVBase + (s % kNCount) / kTCount);
+    if (s % kTCount) out.push_back(kTBase + s % kTCount);
+    return;
+  }
+  if (cp >= 0xC0) {  // nothing below U+00C0 decomposes
+    int lo = 0, hi = kNumNfcDecomp - 1;
+    while (lo <= hi) {
+      const int mid = (lo + hi) / 2;
+      if (cp < kNfcDecomp[mid][0]) hi = mid - 1;
+      else if (cp > kNfcDecomp[mid][0]) lo = mid + 1;
+      else {
+        out.insert(out.end(), kNfcDecompPool + kNfcDecomp[mid][1],
+                   kNfcDecompPool + kNfcDecomp[mid][1] + kNfcDecomp[mid][2]);
+        return;
+      }
+    }
+  }
+  out.push_back(cp);
+}
+
+// The primary composite of (a, b), or 0 if there is none.
+uint32_t compose_pair(uint32_t a, uint32_t b) {
+  if (a >= kLBase && a < kLBase + kLCount && b >= kVBase && b < kVBase + kVCount)
+    return kSBase + ((a - kLBase) * kVCount + (b - kVBase)) * kTCount;
+  if (a >= kSBase && a < kSBase + kSCount && (a - kSBase) % kTCount == 0 && b > kTBase && b < kTBase + kTCount)
+    return a + (b - kTBase);
+  int lo = 0, hi = kNumNfcCompose - 1;
+  while (lo <= hi) {
+    const int mid = (lo + hi) / 2;
+    const uint32_t ma = kNfcCompose[mid][0], mb = kNfcCompose[mid][1];
+    if (a < ma || (a == ma && b < mb)) hi = mid - 1;
+    else if (a > ma || (a == ma && b > mb)) lo = mid + 1;
+    else return kNfcCompose[mid][2];
+  }
+  return 0;
+}
+
+// NFC of a sequence of valid code points.
+void nfc_codepoints(const std::vector<uint32_t>& in, std::vector<uint32_t>& out) {
+  // 1. Full canonical decomposition.
+  std::vector<uint32_t> d;
+  d.reserve(in.size() + 8);
+  for (uint32_t cp : in) decompose_into(cp, d);
+
+  // 2. Canonical ordering: stable-sort each run of non-starters by combining class.
+  std::vector<uint32_t> cc(d.size());
+  for (size_t i = 0; i < d.size(); ++i) cc[i] = combining_class(d[i]);
+  for (size_t i = 0; i < d.size();) {
+    if (cc[i] == 0) { ++i; continue; }
+    size_t j = i;
+    while (j < d.size() && cc[j] != 0) ++j;
+    for (size_t k = i + 1; k < j; ++k)  // insertion sort: runs are short, and it's stable
+      for (size_t m = k; m > i && cc[m - 1] > cc[m]; --m) {
+        std::swap(cc[m - 1], cc[m]);
+        std::swap(d[m - 1], d[m]);
+      }
+    i = j;
+  }
+
+  // 3. Canonical composition. A character combines with the last starter unless something
+  // between them blocks it: a starter, or a mark with a combining class >= its own.
+  out.clear();
+  size_t starter = SIZE_MAX;  // index in out of the last starter
+  uint32_t last_cc = 0;       // combining class of the last character appended to out
+  for (size_t i = 0; i < d.size(); ++i) {
+    const uint32_t c = d[i], ccc = cc[i];
+    if (starter != SIZE_MAX) {
+      const bool adjacent = starter == out.size() - 1;
+      if (adjacent || (last_cc != 0 && last_cc < ccc)) {
+        if (const uint32_t comp = compose_pair(out[starter], c)) {
+          out[starter] = comp;
+          continue;
+        }
+      }
+    }
+    if (ccc == 0) starter = out.size();
+    out.push_back(c);
+    last_cc = ccc;
+  }
+}
+
 }  // namespace
+
+std::string nfc_normalize(const std::string& text) {
+  size_t i = 0;
+  while (i < text.size() && static_cast<unsigned char>(text[i]) < 0x80) ++i;
+  if (i == text.size()) return text;  // ASCII is always NFC
+
+  std::vector<uint32_t> cps;
+  std::vector<size_t> offs;
+  utf8_decode(text, cps, offs);
+  // Normalize each run of valid UTF-8 on its own. A byte that isn't valid UTF-8 (decoded as
+  // U+FFFD) is copied through as it was, so the byte-level BPE stays lossless.
+  std::string out;
+  out.reserve(text.size());
+  std::vector<uint32_t> run, normalized;
+  auto flush = [&] {
+    nfc_codepoints(run, normalized);
+    for (uint32_t c : normalized) append_utf8(out, c);
+    run.clear();
+  };
+  for (size_t k = 0; k < cps.size(); ++k) {
+    const bool invalid = cps[k] == 0xFFFD && offs[k + 1] - offs[k] != 3;
+    if (invalid) {
+      flush();
+      out.append(text, offs[k], offs[k + 1] - offs[k]);
+    } else {
+      run.push_back(cps[k]);
+    }
+  }
+  flush();
+  return out;
+}
 
 // Loading
 
@@ -221,18 +362,15 @@ Tokenizer::Tokenizer(const std::string& path) {
   }
   if (!have_bytelevel_split) throw std::runtime_error("expected a ByteLevel or Split pre-tokenizer");
 
-  // Normalizer. NFC (Qwen2.5) isn't implemented here (the JS tokenizer applies it). Text that is
-  // already NFC, which is nearly everything people type, isn't affected, so warn rather than refuse.
-  // Anything else would silently give different tokens from Hugging Face, so it's an error.
-  auto check_normalizer = [](const Json& n, const auto& self) -> void {
+  // Normalizer. NFC (Qwen2.5) is applied in encode(). Anything else would silently give
+  // different tokens from Hugging Face, so it's an error.
+  auto check_normalizer = [this](const Json& n, const auto& self) -> void {
     if (n.is_null()) return;
     const std::string t = n.string_or("type", "");
     if (t == "Sequence") {
       for (const Json& x : n.at("normalizers").arr) self(x, self);
     } else if (t == "NFC") {
-      std::fprintf(stderr,
-                   "warning: this tokenizer normalizes text to NFC, which the C++ tokenizer doesn't do yet; text "
-                   "that isn't already NFC can tokenize differently from Hugging Face\n");
+      nfc_ = true;
     } else {
       throw std::runtime_error("unsupported tokenizer normalizer: " + (t.empty() ? std::string("(no type)") : t));
     }
@@ -399,7 +537,9 @@ std::vector<int> Tokenizer::encode(const std::string& text) const {
       }
     }
     const size_t seg_end = best_at == std::string::npos ? text.size() : best_at;
-    encode_ordinary(text.substr(pos, seg_end - pos), ids);
+    // Like HF, the normalizer runs on the text between added tokens, which are matched as typed.
+    const std::string seg = text.substr(pos, seg_end - pos);
+    encode_ordinary(nfc_ ? nfc_normalize(seg) : seg, ids);
     if (best_at == std::string::npos) break;
     ids.push_back(best_id);
     pos = best_at + best_len;

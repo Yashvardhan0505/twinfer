@@ -29,6 +29,8 @@ FIXED = [
     "<|im_start|>user\nhi there<|im_end|>\n<|im_start|>assistant\n", "a b", "x　y", "\r\n windows\r\n",
     "''quoted'' 's", " ", "", "multiple\n\n\n\nnewlines   \n  x", "日本語123", "Ⅻ ½ ²", "é accent",
     "Привет мир", "مرحبا ١٢٣", "zero​width", "BOM﻿here", "NEL\u0085line", "#$%&*!!?? ... ---",
+    # Not NFC: decomposed accents, Hangul jamo, marks out of order, the Angstrom sign, an excluded composite.
+    "cafe\u0301 vs café", "\u1100\u1161\u11a8 \uac01", "a\u0323\u0302 a\u0302\u0323", "\u212b \u0958",
 ]
 POOL = list("abcXYZ019 \t\n\r.,;:'!?-_()[]{}\"") + ["é", "ß", "न", "ि", "ं", "你", "。", "😀", " ", " ",
                                                      "½", "²", "٣", "́", "—", "’", "　", "Ω"]
@@ -111,7 +113,17 @@ def test_cpu(r, tiny, qwen):
     path = os.path.join(BUILD, "tok_strings.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(strings, f, ensure_ascii=False)
-    for name, model in (("SmolLM2-style (Digits + ByteLevel)", tiny), ("Qwen2-style (Split regex)", qwen)):
+    # The Qwen2 tiny model's tokenizer again, with the NFC normalizer Qwen2.5 uses.
+    qwen_nfc = os.path.join(BUILD, "tiny_qwen_nfc")
+    shutil.rmtree(qwen_nfc, ignore_errors=True)
+    shutil.copytree(qwen, qwen_nfc)
+    with open(os.path.join(qwen_nfc, "tokenizer.json"), encoding="utf-8") as f:
+        tok = json.load(f)
+    tok["normalizer"] = {"type": "NFC"}
+    with open(os.path.join(qwen_nfc, "tokenizer.json"), "w", encoding="utf-8") as f:
+        json.dump(tok, f, ensure_ascii=False)
+    for name, model in (("SmolLM2-style (Digits + ByteLevel)", tiny), ("Qwen2-style (Split regex)", qwen),
+                        ("Qwen2.5-style (Split regex + NFC)", qwen_nfc)):
         js = json.loads(run([node, os.path.join(ROOT, "tests", "js_tokenize.mjs"), os.path.join(model, "tokenizer.json"),
                              path], capture_output=True).stdout)
         bad = 0

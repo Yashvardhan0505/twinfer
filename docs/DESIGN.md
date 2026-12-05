@@ -213,4 +213,4 @@ Roughly in order of payoff:
 3. int4 weights with group-wise scales (AWQ/GPTQ style) for decode
 4. WebGPU: split-KV attention, batched prefill, subgroup reductions, int8
 5. paged KV cache, continuous batching, speculative decoding
-6. more models: Llama 3 RoPE scaling, sliding-window attention, NFC normalization for Qwen2.5
+6. more models: Llama 3 RoPE scaling, sliding-window attention
