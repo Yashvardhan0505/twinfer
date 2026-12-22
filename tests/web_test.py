@@ -59,17 +59,18 @@ def cpp_chat(model):
 def ui_chat(page, port, model_url):
     """The same conversation typed into the real chat page (web/index.html)."""
     page.goto(f"http://127.0.0.1:{port}/web/index.html?base={model_url}")
-    idle = "!document.querySelector('#send-btn').disabled && !document.querySelector('.msg.streaming')"
+    # a selector, not wait_for_function: that one evals in the page, which the page's CSP blocks
+    idle = "body:not(:has(.msg.streaming)) #send-btn:enabled"
     for _ in range(2):  # the second load replaces the first engine (and has to free it)
         page.click("#load-btn")
-        page.wait_for_function(idle, timeout=600_000)
+        page.wait_for_selector(idle, timeout=600_000)
     page.fill("#temp", "0")
     page.fill("#max-new", str(CHAT_MAX_NEW))
     replies = []
     for m in CHAT:
         page.fill("#input", m)
         page.click("#send-btn")
-        page.wait_for_function(idle, timeout=600_000)
+        page.wait_for_selector(idle, timeout=600_000)
         replies.append(page.evaluate("[...document.querySelectorAll('.msg.assistant')].pop().textContent"))
     return replies
 
