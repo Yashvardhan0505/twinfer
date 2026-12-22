@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <!-- connect-src: this site, Hugging Face, and the CDN hosts (*.hf.co) its downloads redirect to -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>twinfer - WebGPU LLM demo</title>
   <meta name="description" content="SmolLM2 running entirely in your browser on hand-written WGSL compute shaders.">
